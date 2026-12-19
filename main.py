@@ -6,8 +6,8 @@
     # UI: http://127.0.0.1:8000/  Swagger: http://127.0.0.1:8000/docs
 
 Переменные окружения:
-    LECTURE_SEARCH_SEMANTIC=1        — включить векторный поиск (E5, нужны веса)
-    LECTURE_SEARCH_WHISPER_MODEL     — размер модели Whisper (base/small/...)
+    LECTURE_SEARCH_SEMANTIC          — 1 для E5 и BM25 (по умолчанию), 0 для BM25
+    LECTURE_SEARCH_WHISPER_MODEL     — размер модели Whisper (по умолчанию small)
     LECTURE_SEARCH_WORKERS           — число воркеров обработки
 """
 from __future__ import annotations
@@ -34,8 +34,8 @@ def _env_int(name: str, default: int) -> int:
 def build_app():
     setup_logging()
 
-    semantic = os.getenv("LECTURE_SEARCH_SEMANTIC", "0") == "1"
-    model_size = os.getenv("LECTURE_SEARCH_WHISPER_MODEL", "base")
+    semantic = os.getenv("LECTURE_SEARCH_SEMANTIC", "1") == "1"
+    model_size = os.getenv("LECTURE_SEARCH_WHISPER_MODEL", "small")
     num_workers = _env_int("LECTURE_SEARCH_WORKERS", 1)
 
     engine = SearchEngine(semantic=semantic)
