@@ -12,3 +12,4 @@ htmlcov/
 *.log
 .models/
 .ruff_cache/
+uploads/
