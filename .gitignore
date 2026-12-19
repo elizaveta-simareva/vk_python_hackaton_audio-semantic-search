@@ -10,3 +10,6 @@ htmlcov/
 .vscode/
 .env
 *.log
+.models/
+.ruff_cache/
+uploads/

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Поиск по лекциям</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Поиск по видеолекциям</h1>
+    <p class="subtitle">Загрузите лекцию — получите цитаты и таймкоды по вопросу</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. Загрузить лекцию</h2>
+      <input type="file" id="file"
+             accept=".mp4,.mkv,.webm,.mov,.avi,.mp3,.wav,.m4a,.ogg,.flac,audio/*,video/*">
+      <button id="uploadBtn" type="button">Загрузить</button>
+      <div id="uploadStatus" class="hint"></div>
+    </section>
+
+    <section class="card">
+      <h2>2. Статус обработки</h2>
+      <div class="status-row">
+        <span class="badge" id="statusBadge">—</span>
+        <span id="statusText" class="hint">Файл не загружен</span>
+      </div>
+      <div id="errorBox" class="error hidden"></div>
+      <div class="ids">
+        <div>lecture_id: <code id="lectureId">—</code></div>
+        <div>task_id: <code id="taskId">—</code></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. Задать вопрос</h2>
+      <input type="text" id="lectureInput" placeholder="lecture_id (подставится после загрузки)">
+      <div class="search-row">
+        <textarea id="query" rows="2" placeholder="Например: где преподаватель объяснял про GIL?"></textarea>
+        <button id="searchBtn" type="button">Искать</button>
+      </div>
+      <div id="searchStatus" class="hint"></div>
+      <ul id="results" class="results"></ul>
+    </section>
+  </main>
+
+  <footer>Сервис семантического поиска по лекциям · участник № 1</footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
