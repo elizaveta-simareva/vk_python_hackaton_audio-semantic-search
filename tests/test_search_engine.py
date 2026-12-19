@@ -117,6 +117,28 @@ class TestSearchEngine(unittest.TestCase):
         engine.build_index("b", [car, service])
         self.assertEqual(engine.search("b", "авто", 1)[0].chunk, service)
 
+    def test_context_stops_at_long_pause(self):
+        self.embedder.encode_documents.return_value = np.eye(3)
+        self.embedder.encode_query.return_value = np.array([1, 0, 0.1])
+        engine = SearchEngine(self.embedder)
+        chunks = [Chunk("раз", 0, 1), Chunk("два", 6, 8), Chunk("три", 30, 32)]
+        engine.build_index("a", chunks)
+        hits = engine.search("a", "вопрос")
+        self.assertEqual([hit.chunk for hit in hits], chunks)
+
+    def test_cache_is_reset_on_rebuild(self):
+        model = Mock(wraps=FakeEmbedder())
+        engine = SearchEngine(model)
+        engine.build_index("a", [self.quote])
+        first = engine.search("a", "кэш")
+        self.assertAlmostEqual(first[0].score, (1 / 11 + 0.5 / 11) * 1.1)
+        self.assertEqual(engine.search("a", "кэш"), first)
+        model.encode_query.assert_called_once_with("кэш")
+        new = Chunk("Другой кэш", 20, 25)
+        engine.build_index("a", [new])
+        self.assertEqual(engine.search("a", "кэш")[0].chunk, new)
+        self.assertEqual(model.encode_query.call_count, 2)
+
     def test_unavailable_model_keeps_bm25(self):
         self.embedder.encode_documents.side_effect = ModelUnavailable("offline")
         engine = SearchEngine(embedder=self.embedder)

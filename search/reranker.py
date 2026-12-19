@@ -5,12 +5,14 @@ from core.models import Chunk, SearchResult
 from .bm25_search import tokenize
 
 
-def fuse_rankings(*rankings: list[int]) -> dict[int, float]:
-    """Суммируем по RRF вклад первой позиции фрагмента в каждом списке."""
+def fuse_rankings(*rankings: list[int], weights=None, k=60) -> dict[int, float]:
+    """Суммируем вклад каждого списка с учётом его веса и позиции цитаты."""
     scores: dict[int, float] = {}
-    for ranking in rankings:
+    if weights is None:
+        weights = [1] * len(rankings)
+    for ranking, weight in zip(rankings, weights, strict=True):
         for rank, index in enumerate(dict.fromkeys(ranking), start=1):
-            scores[index] = scores.get(index, 0.0) + 1 / (60 + rank)
+            scores[index] = scores.get(index, 0.0) + weight / (k + rank)
     return scores
 
 

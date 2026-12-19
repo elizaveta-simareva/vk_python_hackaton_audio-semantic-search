@@ -1,8 +1,11 @@
 """Индексация лекций и поиск цитат для API."""
 
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import replace
+from functools import lru_cache
 from threading import Lock
+
+import numpy as np
 
 from core.base import PipelineStep
 from core.models import Chunk, PipelineContext, SearchResult
@@ -19,86 +22,66 @@ class IndexNotFoundError(KeyError):
     """Индекс лекции ещё не создан."""
 
 
-@dataclass(frozen=True)
-class _LectureIndex:
-    chunks: tuple[Chunk, ...]
-    bm25: BM25Search
-    vectors: VectorSearch | None
+def with_context(chunks, vectors):
+    """Учитываем соседние фразы, если пауза между ними не больше 5 секунд."""
+    vectors = np.asarray(vectors, dtype=np.float32)
+    result = vectors.copy()
+    for i, (a, b) in enumerate(zip(chunks, chunks[1:])):
+        if a.start <= b.start <= a.end + 5:
+            result[i] += 0.15 * vectors[i + 1]
+            result[i + 1] += 0.15 * vectors[i]
+    return result
 
 
 class SearchEngine:
-    """Хранит отдельный индекс для каждой лекции в памяти процесса."""
-
-    def __init__(
-        self, embedder: Embedder | None = None, *, semantic: bool = True
-    ) -> None:
+    def __init__(self, embedder: Embedder | None = None, *, semantic: bool = True):
         self._embedder = embedder if embedder is not None else Embedder()
         self._semantic = semantic
-        self._reranker = Reranker()
-        self._indexes: dict[str, _LectureIndex] = {}
+        self._indexes = {}
         self._lock = Lock()
 
     def build_index(self, lecture_id: str, chunks: list[Chunk]) -> None:
-        """Строит индекс заново, пока старый остаётся доступен для поиска."""
         if not lecture_id.strip():
             raise ValueError("Нужен идентификатор лекции")
 
-        # Копируем фрагменты, чтобы изменения контекста не затронули индекс.
-        snapshot = tuple(replace(c) for c in chunks if c.text.strip())
-        texts = [c.text for c in snapshot]
+        items = [replace(c) for c in chunks if c.text.strip()]
+        texts = [c.text for c in items]
         bm25 = BM25Search(texts)
         vectors = None
         if self._semantic and texts:
             try:
                 matrix = self._embedder.encode_documents(texts)
-                if len(matrix) != len(texts):
-                    raise ValueError(
-                        "Число векторов не совпадает с числом цитат"
-                    )
-                vectors = VectorSearch(matrix)
+                if len(matrix) != len(items):
+                    raise ValueError("Число векторов не совпадает с числом цитат")
+                vectors = VectorSearch(with_context(items, matrix))
             except ModelUnavailable as exc:
-                logger.warning(
-                    "Для лекции %s доступен только BM25. %s", lecture_id, exc
-                )
+                logger.warning("Для лекции %s доступен только BM25. %s", lecture_id, exc)
 
-        # Под блокировкой меняем только ссылку на готовый индекс.
-        index = _LectureIndex(snapshot, bm25, vectors)
-        with self._lock:
-            self._indexes[lecture_id] = index
-        logger.info(
-            "Лекция %s проиндексирована, фрагментов %d", lecture_id, len(texts)
-        )
-
-    def search(
-        self, lecture_id: str, query: str, top_k: int = 3
-    ) -> list[SearchResult]:
-        """Возвращает до top_k исходных цитат с таймкодами в секундах."""
-        if not query.strip():
-            raise ValueError("Нужен непустой запрос")
-        if type(top_k) is not int or top_k < 1:
-            raise ValueError("top_k должен быть положительным целым числом")
+        # У каждой лекции свой кэш. При переиндексации он заменяется вместе с индексом.
+        @lru_cache(maxsize=128)
+        def find(query, top_k):
+            if not items or not tokenize(query):
+                return []
+            semantic = []
+            if vectors is not None:
+                vector = self._embedder.encode_query(query)
+                semantic = vectors.search(vector, len(items))
+            lexical = bm25.search(query, len(items))
+            scores = fuse_rankings(semantic, lexical, weights=(1, 0.5), k=10)
+            hits = [SearchResult(items[i], score) for i, score in scores.items()]
+            return Reranker().rerank(query, hits, top_k=top_k)
 
         with self._lock:
-            index = self._indexes.get(lecture_id)
-        if index is None:
+            self._indexes[lecture_id] = find
+
+    def search(self, lecture_id: str, query: str, top_k: int = 3) -> list[SearchResult]:
+        if not query.strip() or type(top_k) is not int or top_k < 1:
+            raise ValueError("Нужны непустой запрос и положительный top_k")
+        with self._lock:
+            find = self._indexes.get(lecture_id)
+        if find is None:
             raise IndexNotFoundError(lecture_id)
-        if not index.chunks or not tokenize(query):
-            return []
-
-        # Учитываем всю лекцию. Ограничиваем только готовую выдачу.
-        size = len(index.chunks)
-        lexical = index.bm25.search(query, size)
-        semantic = []
-        if index.vectors is not None:
-            vector = self._embedder.encode_query(query)
-            semantic = index.vectors.search(vector, size)
-
-        scores = fuse_rankings(lexical, semantic)
-        candidates = [
-            SearchResult(index.chunks[i], score) for i, score in scores.items()
-        ]
-        ranked = self._reranker.rerank(query, candidates, top_k=top_k)
-        return [SearchResult(replace(r.chunk), r.score) for r in ranked]
+        return [SearchResult(replace(h.chunk), h.score) for h in find(query, top_k)]
 
 
 class IndexBuilder(PipelineStep):
